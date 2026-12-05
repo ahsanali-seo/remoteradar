@@ -36,9 +36,8 @@ DEFAULT_BOARDS = {
                            "https://www.mustakbil.com/jobs/search?keywords=seo&location=islamabad"],
                   "job_link": r"/jobs/\d+|/job/"},
     "brightspyre": {"platform": "rozee", "label": "BrightSpyre",
-                    "urls": ["https://www.brightspyre.com/opening/?keyword=seo&city=Lahore",
-                             "https://www.brightspyre.com/opening/?keyword=seo&city=Islamabad"],
-                    "job_link": r"/opening/|/job/"},
+                    "urls": ["https://resume.brightspyre.com/jobs"],
+                    "job_link": r"/jobs/[A-Za-z0-9_-]{8,}"},
 }
 
 
@@ -225,6 +224,13 @@ class BoardsScraper(Scraper):
                         break
                     self.robots.wait(url)
                     session.goto(url)
+                    if "just a moment" in session.title().lower():
+                        log(f"{b['label']}: Cloudflare challenge page; waiting and reloading once")
+                        time.sleep(12)
+                        try:
+                            session.goto(url)
+                        except Exception:
+                            pass
                     session.wait_for("a[href*='-jobs-'], a[href*='/jobs/job/'], "
                                      "a[href*='/opening/'], a[href*='jk=']")
                     session.scroll(2)
@@ -254,11 +260,16 @@ class BoardsScraper(Scraper):
                     if not self.robots.allowed(h["url"]):
                         continue
                     self.robots.wait(h["url"])
-                    session.goto(h["url"])
+                    detail_html = None
                     try:
+                        session.goto(h["url"])
                         detail_html = session.html()
                     except Exception:
-                        log(f"{b['label']}: detail page crashed, skipping one listing")
+                        detail_html = None
+                    if not detail_html:
+                        detail_html = self._fetch_detail(h["url"])
+                    if not detail_html:
+                        log(f"{b['label']}: detail page unreachable, skipping one listing")
                         continue
                     jobs.append(parse_detail(detail_html, h["url"], self.platform, h, b["label"]))
             except Blocked:
@@ -275,6 +286,14 @@ class BoardsScraper(Scraper):
         if self.platform == "rozee":
             jobs += self._brightspyre_rss(log)
         return jobs
+
+    def _fetch_detail(self, url: str) -> str | None:
+        """Plain-fetch a detail page when the browser tab cannot render it."""
+        try:
+            with httpx.Client(headers={"User-Agent": UA}, timeout=25, follow_redirects=True) as client:
+                return fetch_text(client, self.robots, url)
+        except Exception:
+            return None
 
     def _fetch_fallback(self, url: str, job_link, log) -> list[dict]:
         """Some boards serve an empty shell to the browser but real HTML to a plain fetch."""
