@@ -164,3 +164,43 @@ def test_board_direct_fetch_fallback(monkeypatch):
     jobs = sc.run(EmptySession(), logs.append)
     assert jobs and jobs[0].source == "rozee"
     assert any("Direct fetch:" in m for m in logs)
+
+
+def test_detail_page_direct_fetch_fallback(monkeypatch):
+    """Detail page crashes the browser tab -> plain fetch still saves the job."""
+    from radar import db
+    from radar.scrapers import boards as boards_mod
+    from radar.scrapers.boards import BoardsScraper
+    db.init()
+    listing = ('<html><body><div class="job"><a href="https://www.mustakbil.com/jobs/job/123">SEO Executive</a>'
+               '<p>SEO Executive Lahore Remote</p></div></body></html>')
+    detail = '<html><body><h1>SEO Executive</h1><main>SEO Executive Lahore Remote full-time role</main></body></html>'
+
+    class CrashDetailSession:
+        def __init__(self):
+            self.budget = SimpleNamespace(left=50)
+            self.platform = "rozee"
+
+        def goto(self, url):
+            if "/jobs/job/" in url:
+                raise RuntimeError("Target crashed")
+
+        def scroll(self, n):
+            pass
+
+        def wait_for(self, selector, timeout_ms=8000):
+            pass
+
+        def title(self):
+            return "Jobs"
+
+        def html(self):
+            return listing
+
+    sc = BoardsScraper("rozee")
+    monkeypatch.setattr(sc.robots, "allowed", lambda url: True)
+    monkeypatch.setattr(sc.robots, "wait", lambda url: None)
+    monkeypatch.setattr(sc, "_brightspyre_rss", lambda log: [])
+    monkeypatch.setattr(boards_mod, "fetch_text", lambda client, robots, url: detail)
+    jobs = sc.run(CrashDetailSession(), lambda m: None)
+    assert jobs and jobs[0].title == "SEO Executive"
