@@ -99,6 +99,19 @@ class Session:
     def html(self) -> str:
         return self.page.content()
 
+    def wait_for(self, selector: str, timeout_ms: int = 8000) -> None:
+        """Best-effort wait for listing links to render (JS-heavy boards)."""
+        try:
+            self.page.wait_for_selector(selector, timeout=timeout_ms)
+        except Exception:
+            pass
+
+    def title(self) -> str:
+        try:
+            return (self.page.title() or "")[:80]
+        except Exception:
+            return ""
+
     def screenshot(self, name: str) -> str | None:
         try:
             settings.screenshots_dir.mkdir(parents=True, exist_ok=True)
