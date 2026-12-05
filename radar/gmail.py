@@ -154,8 +154,11 @@ class Gmail:
 
     # ---- job alert emails as a backup source ----
     def alert_jobs(self, days: int = 2) -> list[RawJob]:
-        q = f'label:"{settings.alerts_label}" newer_than:{days}d'
-        res = self.svc.users().messages().list(userId="me", q=q, maxResults=30).execute()
+        # Alert emails are not always labelled (Indeed sends several a day, unlabelled),
+        # so search the alert senders directly as well as the label.
+        q = (f'(label:"{settings.alerts_label}" OR from:indeed.com OR from:rozee.pk '
+             f'OR from:mustakbil.com OR from:brightspyre.com OR from:linkedin.com) newer_than:{days}d')
+        res = self.svc.users().messages().list(userId="me", q=q, maxResults=50).execute()
         jobs = []
         for ref in res.get("messages", []):
             m = self.svc.users().messages().get(userId="me", id=ref["id"], format="full").execute()

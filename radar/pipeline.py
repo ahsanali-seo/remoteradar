@@ -174,14 +174,16 @@ class Pipeline:
             r.match_score = max(0, (r.match_score or 0) - 25)
             db.update_job(job_id, budget_flag=flag, match_score=r.match_score or None)
 
-        if not r.contact_email and not job.extra.get("ats"):
+        # Website/phone searches spend the free AI search quota: only for jobs worth drafting.
+        worth_search = (r.match_score or 0) >= 60
+        if worth_search and not r.contact_email and not job.extra.get("ats"):
             self._find_email(job, job_id, company, r)
 
         if region == "local" or re.search(r"(?i)\bpakistan\b", job.blob()):
             phones = phones_in(job.text)
             if phones:
                 db.update_job(job_id, phone=phones[0], phone_source="post")
-            elif company != "the company":
+            elif worth_search and company != "the company":
                 try:
                     ph = self.claude.find_phone(company, fields.get("city") or "Pakistan")
                 except Exception:
@@ -311,7 +313,10 @@ class Pipeline:
             return "error"
         profile, template = self._profile
         site_url = website_for(r.contact_email, r.company_website or job.extra.get("website", ""))
-        site = self.site_fetcher(site_url) if site_url else ""
+        try:
+            site = self.site_fetcher(site_url) if site_url else ""
+        except Exception:
+            site = ""
 
         db.set_agent(job.source, "thinking", f"Writing email for {company}")
         info = {"title": title, "company": company, "hiring_name": r.hiring_name,
@@ -372,7 +377,8 @@ def scrape_one(scraper) -> list[RawJob]:
     from .browser import Session, open_browser
     p = scraper.platform
     log = lambda m: db.log(p, m)
-    budget = Budget()
+    # The PK boards share one budget across Rozee, Mustakbil and BrightSpyre: give them more room.
+    budget = Budget(limit=80 if scraper.platform == "rozee" else None)
     if scraper.browser_profile is None:
         return scraper.run(None, log)
     with open_browser(scraper.browser_profile) as ctx:
@@ -382,6 +388,12 @@ def scrape_one(scraper) -> list[RawJob]:
         except BudgetExhausted:
             log(f"Page-view limit ({budget.limit}) reached, stopping for this run")
             return getattr(scraper, "partial", [])
+        except Exception:
+            partial = getattr(scraper, "partial", None)
+            if partial:
+                log(f"Stopped early with an error; keeping the {len(partial)} jobs already found")
+                return partial
+            raise
 
 
 class RunLock:
@@ -507,7 +519,7 @@ def run(only: list[str] | None = None) -> RunStats:
 AI_HICCUP = re.compile(r"Gemini (429|500|503)|timed out|AI reply was cut off", re.I)
 
 
-def retry_ai_errors(pipe: Pipeline, days: int = 3, limit: int = 15) -> int:
+def retry_ai_errors(pipe: Pipeline, days: int = 3, limit: int = 25) -> int:
     """Jobs whose AI check failed on a Gemini limit or a busy server are tried again
     (their fingerprint is already saved, so the scrapers would never bring them back)."""
     since = db.iso(db.now() - __import__("datetime").timedelta(days=days))

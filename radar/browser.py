@@ -70,20 +70,31 @@ class Session:
     def goto(self, url: str) -> None:
         self.budget.spend()
         human_pause()
-        self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        try:
+            self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        except Exception:
+            # A crashed tab ("Target crashed") must not kill the whole source:
+            # open a fresh page and try the same address once more.
+            self.page = self.ctx.new_page()
+            self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
         time.sleep(random.uniform(2.0, 4.0))
         self.check()
 
     def scroll(self, times: int = 4) -> None:
         """Natural scrolling: uneven steps, small pauses, occasional scroll back."""
-        for i in range(times):
-            for _ in range(random.randint(3, 6)):
-                self.page.mouse.wheel(0, random.randint(180, 420))
-                time.sleep(random.uniform(0.25, 0.8))
-            if random.random() < 0.2:
-                self.page.mouse.wheel(0, -random.randint(100, 250))
-            time.sleep(random.uniform(1.5, 3.5))
-            self.check()
+        try:
+            for i in range(times):
+                for _ in range(random.randint(3, 6)):
+                    self.page.mouse.wheel(0, random.randint(180, 420))
+                    time.sleep(random.uniform(0.25, 0.8))
+                if random.random() < 0.2:
+                    self.page.mouse.wheel(0, -random.randint(100, 250))
+                time.sleep(random.uniform(1.5, 3.5))
+                self.check()
+        except Blocked:
+            raise
+        except Exception:
+            return          # scrolling is cosmetic; a crashed tab is handled on the next goto
 
     def html(self) -> str:
         return self.page.content()

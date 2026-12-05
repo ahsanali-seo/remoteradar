@@ -40,7 +40,10 @@ def fetch_site(url: str, client: httpx.Client | None = None) -> str:
     if not url:
         return ""
     own = client is None
-    client = client or httpx.Client(headers={"User-Agent": UA}, timeout=20, follow_redirects=True)
+    try:
+        client = client or httpx.Client(headers={"User-Agent": UA}, timeout=20, follow_redirects=True)
+    except Exception:
+        return ""
     try:
         r = client.get(url)
         if r.status_code >= 400 or "html" not in r.headers.get("content-type", "html"):
