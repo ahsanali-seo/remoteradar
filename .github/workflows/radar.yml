@@ -3,7 +3,8 @@ name: RemoteRadar
 
 on:
   schedule:
-    - cron: "0 5,16 * * *"        # twice a day: 10:00 and 21:00 Pakistan time (GitHub may start a little late)
+    - cron: "17 5,16 * * *"       # twice a day: 10:17 and 21:17 Pakistan time (off the hour: GitHub delays :00 crons most)
+    - cron: "47 11 * * *"         # light midday check 16:47 Pakistan time (feeds + Gmail alerts + careers only)
   workflow_dispatch:              # the "Run workflow" button
     inputs:
       mode:
@@ -45,6 +46,7 @@ jobs:
       LINKEDIN_LOGIN: "false"
       SOCIAL_LOGIN: "false"
       INTERNATIONAL: "true"
+      GOOGLE_SEARCH_EVERY_HOURS: "24"   # Gemini's free Google Search quota is small: once a day, not every run
       WEBSITE_SEARCH_DAILY: "40"
       PHONE_SEARCH_DAILY: "40"
       SUMMARY_DRAFT: "false"
@@ -80,6 +82,7 @@ jobs:
       - name: Run RemoteRadar
         run: |
           MODE="${{ inputs.mode || 'full' }}"
+          if [ "${{ github.event.schedule }}" = "47 11 * * *" ]; then MODE=light; fi
           python -m radar.cli cloud-run --mode "$MODE" --site site
 
       - uses: actions/configure-pages@v5
