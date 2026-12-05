@@ -13,19 +13,37 @@ Eneba,,
 Motive,,
 Manaferra,,
 # Remote-first and SEO-tool companies that often hire across time zones
-Semrush,,
+Semrush,workable,semrush
 Ahrefs,,
 Yoast,,
-Moz,,
+Moz,workable,moz
 GitLab,,
 Zapier,,
-Automattic,,
-Hotjar,,
+Automattic,workable,automattic
+Hotjar,workable,hotjar
 Toptal,,
-Doist,,
+Doist,workable,doist
 Remote,,
-Deel,,
+Deel,ashby,deel
 Wise,,
-Shopify,,
+Shopify,workable,shopify
 Webflow,,
-HubSpot,,
+HubSpot,workable,hubspot
+Buffer,ashby,buffer
+Toggl,workable,toggl
+SafetyWing,,
+Oyster,ashby,oyster
+Vercel,greenhouse,vercel
+Supabase,ashby,supabase
+Linear,ashby,linear
+Notion,ashby,notion
+Airtable,greenhouse,airtable
+Figma,greenhouse,figma
+# SEO agencies that hire remote/contract SEO talent worldwide
+Siege Media,ashby,siegemedia
+Animalz,workable,animalz
+Grow and Convert,,
+Foundation Marketing,,
+Directive,ashby,directive
+KlientBoost,workable,klientboost
+Victorious,ashby,victorious
