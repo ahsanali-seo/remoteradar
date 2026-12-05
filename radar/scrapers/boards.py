@@ -225,8 +225,20 @@ class BoardsScraper(Scraper):
                         break
                     self.robots.wait(url)
                     session.goto(url)
+                    session.wait_for("a[href*='-jobs-'], a[href*='/jobs/job/'], "
+                                     "a[href*='/opening/'], a[href*='jk=']")
                     session.scroll(2)
-                    found = harvest_links(session.html(), url, b.get("job_link"))
+                    try:
+                        html = session.html()
+                    except Exception:
+                        html = ""
+                        log(f"{b['label']}: browser page crashed; trying direct fetch")
+                    found = harvest_links(html, url, b.get("job_link")) if html else []
+                    if not found:
+                        if html:
+                            log(f"{b['label']}: no listings in browser page "
+                                f"(title={session.title()!r}, html={len(html)} chars); trying direct fetch")
+                        found = self._fetch_fallback(url, b.get("job_link"), log)
                     links += found
                 # Do not spend page views re-opening jobs we have already seen:
                 # the budget is for new listings only.
@@ -243,7 +255,12 @@ class BoardsScraper(Scraper):
                         continue
                     self.robots.wait(h["url"])
                     session.goto(h["url"])
-                    jobs.append(parse_detail(session.html(), h["url"], self.platform, h, b["label"]))
+                    try:
+                        detail_html = session.html()
+                    except Exception:
+                        log(f"{b['label']}: detail page crashed, skipping one listing")
+                        continue
+                    jobs.append(parse_detail(detail_html, h["url"], self.platform, h, b["label"]))
             except Blocked:
                 log(f"{b['label']}: blocked, this board pauses on its own; the other boards continue")
                 continue
@@ -258,6 +275,21 @@ class BoardsScraper(Scraper):
         if self.platform == "rozee":
             jobs += self._brightspyre_rss(log)
         return jobs
+
+    def _fetch_fallback(self, url: str, job_link, log) -> list[dict]:
+        """Some boards serve an empty shell to the browser but real HTML to a plain fetch."""
+        try:
+            with httpx.Client(headers={"User-Agent": UA}, timeout=25, follow_redirects=True) as client:
+                html = fetch_text(client, self.robots, url)
+            if not html:
+                log("Direct fetch: no page returned")
+                return []
+            found = harvest_links(html, url, job_link)
+            log(f"Direct fetch: {len(found)} SEO listings (html={len(html)} chars)")
+            return found
+        except Exception as e:
+            log(f"Direct fetch failed: {type(e).__name__}")
+            return []
 
     def _brightspyre_rss(self, log) -> list[RawJob]:
         """BrightSpyre's official RSS feed (no browser needed). SEO titles only;

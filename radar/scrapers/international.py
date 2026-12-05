@@ -476,7 +476,9 @@ class InternationalScraper(Scraper):
         jobs += self._hn(log)
         # 2. company boards
         cache = self._cache()
-        for row in read_companies():
+        rows = read_companies()
+        log(f"ATS boards: {len(rows)} companies in list")
+        for row in rows:
             company = row["company"].strip()
             ats, slug = (row.get("ats") or "").strip().lower(), (row.get("slug") or "").strip()
             if not ats and company in cache and cache[company].get("v") == 2:
@@ -490,6 +492,9 @@ class InternationalScraper(Scraper):
                 if ats and slug and ats in ATS:
                     r = self._get(ATS[ats].format(slug=slug))
                     data = r.json() if r is not None else None
+                    if data is None:
+                        log(f"{company} ({ats}/{slug}): fetch failed")
+                        data = {}
                 else:
                     for cand in slug_candidates(company):
                         for name, tmpl in ATS.items():
