@@ -123,7 +123,11 @@ def test_summary_draft_off_by_default():
 
 def test_template_has_hook_line():
     from pathlib import Path
-    t = (Path(server.__file__).parent.parent / "profile" / "template.md").read_text()
+    base = Path(server.__file__).parent.parent / "profile"
+    p = base / "template.md"
+    if not p.exists():
+        p = base / "template.md.example"
+    t = p.read_text()
     assert "[Hook line]" in t
 
 

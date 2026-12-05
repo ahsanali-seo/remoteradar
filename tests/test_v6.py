@@ -1,6 +1,6 @@
 """v6: new job feeds, Google search through Gemini, cover letters for apply-on-site jobs."""
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from radar import db
@@ -62,9 +62,11 @@ def test_every_feed_has_a_parser_and_name():
         assert key in intl.PARSERS and key in intl.FEED_NAMES
 
 
+_RECENT = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
+
 ANSWER = json.dumps({"jobs": [
     {"title": "SEO Executive", "company": "Pixel PK", "url": "https://pk.linkedin.com/jobs/view/seo-executive-123",
-     "location": "Lahore, Pakistan (Hybrid)", "posted": "2026-11-16", "summary": "SEO role"},
+     "location": "Lahore, Pakistan (Hybrid)", "posted": _RECENT, "summary": "SEO role"},
     {"title": "SEO Manager", "company": "Made Up", "url": "https://totally-invented.example/jobs/1", "location": "Remote"},
     {"title": "Office Manager", "company": "X", "url": "https://www.linkedin.com/jobs/view/9"},
     {"title": "SEO Lead", "company": "Old", "url": "https://www.rozee.pk/old-seo-lead-jobs-1", "posted": "2026-09-01"},

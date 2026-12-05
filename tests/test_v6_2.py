@@ -1,0 +1,120 @@
+"""v6.2: BrightSpyre RSS, Himalayas pagination, board budget isolation helpers."""
+from types import SimpleNamespace
+
+from radar.scrapers import international as intl
+from radar.scrapers.boards import parse_brightspyre_rss
+
+RSS = """<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title><![CDATA[Senior SEO Specialist (Orbit Agency) - Lahore]]></title>
+<link>https://www.brightspyre.com/opening/seo-123</link></item>
+<item><title><![CDATA[Finance Officer (READ Foundation) - Islamabad]]></title>
+<link>https://www.brightspyre.com/opening/fin-9</link></item>
+<item><title><![CDATA[Technical SEO Lead (Confidential) - Remote]]></title>
+<link>https://www.brightspyre.com/opening/seo-124</link></item>
+</channel></rss>"""
+
+
+def test_brightspyre_rss_keeps_seo_with_company_and_city():
+    out = parse_brightspyre_rss(RSS)
+    assert [o["company"] for o in out] == ["Orbit Agency", "Confidential"]
+    assert out[0]["title"] == "Senior SEO Specialist" and out[0]["city"] == "Lahore"
+    assert parse_brightspyre_rss("not xml") == []
+
+
+class _Resp:
+    status_code = 200
+
+    def __init__(self, data):
+        self._data = data
+        self.text = ""
+
+    def json(self):
+        return self._data
+
+
+def _himalayas_job(title, guid):
+    return {"title": title, "companyName": "Acme", "guid": guid, "locationRestrictions": [],
+            "description": "SEO role", "pubDate": 1796400000}
+
+
+class _FakeClient:
+    def __init__(self):
+        self.calls = []
+
+    def get(self, url):
+        self.calls.append(url)
+        if "cursor=abc" in url:
+            return _Resp({"jobs": [_himalayas_job("SEO Lead", "https://himalayas.app/jobs/2")]})
+        return _Resp({"jobs": [_himalayas_job("SEO Manager", "https://himalayas.app/jobs/1")],
+                      "nextCursor": "abc"})
+
+
+def test_himalayas_follows_cursor_past_first_20():
+    sc = intl.InternationalScraper(client=_FakeClient(), pause=0)
+    jobs = sc.run(None, lambda m: None)
+    titles = {j.title for j in jobs if j.source == "himalayas"}
+    assert {"SEO Manager", "SEO Lead"} <= titles
+
+
+def test_one_board_crash_does_not_lose_other_boards(monkeypatch):
+    from radar import db
+    from radar.scrapers.boards import BoardsScraper
+    db.init()
+    html = ('<html><body><div class="job"><a href="https://www.mustakbil.com/jobs/job/123">SEO Executive</a>'
+            '<p>SEO Executive Lahore Remote</p></div></body></html>')
+
+    class FakeSession:
+        def __init__(self):
+            self.budget = SimpleNamespace(left=50)
+            self.platform = "rozee"
+
+        def goto(self, url):
+            if "rozee.pk" in url:
+                raise RuntimeError("Target crashed")
+
+        def scroll(self, n):
+            pass
+
+        def html(self):
+            return html
+
+    sc = BoardsScraper("rozee")
+    monkeypatch.setattr(sc.robots, "allowed", lambda url: True)
+    monkeypatch.setattr(sc.robots, "wait", lambda url: None)
+    monkeypatch.setattr(sc, "_brightspyre_rss", lambda log: [])
+    logs = []
+    jobs = sc.run(FakeSession(), logs.append)
+    assert jobs and jobs[0].source == "rozee"
+    assert any("other boards continue" in m for m in logs)
+
+
+def test_scrape_one_keeps_partial_jobs_on_crash(monkeypatch):
+    from contextlib import contextmanager
+
+    import radar.browser as browser_mod
+    from radar import db
+    from radar.models import RawJob
+    from radar.pipeline import scrape_one
+    db.init()
+
+    @contextmanager
+    def fake_open(profile):
+        yield object()
+
+    class FakeSession:
+        def __init__(self, platform, ctx, budget):
+            pass
+
+    class CrashScraper:
+        platform = "rozee"
+        browser_profile = "public"
+        name = "Rozee & boards"
+
+        def run(self, session, log):
+            self.partial = [RawJob(source="rozee", url="https://x.example/1", title="SEO Executive")]
+            raise RuntimeError("Target crashed")
+
+    monkeypatch.setattr(browser_mod, "open_browser", fake_open)
+    monkeypatch.setattr(browser_mod, "Session", FakeSession)
+    out = scrape_one(CrashScraper())
+    assert len(out) == 1 and out[0].title == "SEO Executive"
