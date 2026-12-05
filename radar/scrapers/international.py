@@ -445,10 +445,26 @@ class InternationalScraper(Scraper):
                         continue
                     reached = True
                     data = r.text if key in RSS_FEEDS else r.json()
-                    for j in PARSERS[key](data):
-                        if is_seo(j.title) and j.url not in seen_urls:
-                            seen_urls.add(j.url)
-                            found.append(j)
+                    pages = [data]
+                    if key == "himalayas":
+                        # The API caps every reply at 20 jobs whatever limit we ask for;
+                        # follow the cursor so SEO jobs past the first page are not missed.
+                        cursor = data.get("nextCursor") or data.get("cursor") if isinstance(data, dict) else None
+                        extra = 0
+                        while cursor and extra < 4:
+                            sep = "&" if "?" in url else "?"
+                            r2 = self._get(f"{url}{sep}cursor={cursor}")
+                            if r2 is None:
+                                break
+                            d2 = r2.json()
+                            pages.append(d2)
+                            cursor = d2.get("nextCursor") or d2.get("cursor") if isinstance(d2, dict) else None
+                            extra += 1
+                    for page_data in pages:
+                        for j in PARSERS[key](page_data):
+                            if is_seo(j.title) and j.url not in seen_urls:
+                                seen_urls.add(j.url)
+                                found.append(j)
                 except Exception as e:
                     log(f"{FEED_NAMES[key]} failed: {type(e).__name__}")
             if not reached:

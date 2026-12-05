@@ -10,8 +10,11 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 
+from .. import db
 from ..config import settings
+from ..dedupe import fingerprints, seen
 from ..filters import city_of, is_seo, parse_relative
+from ..guard import Blocked, BudgetExhausted
 from ..models import RawJob
 from .base import Scraper, abs_url, clean, first, parse_dt, soup, text_of
 
@@ -168,6 +171,28 @@ def fetch_text(client: httpx.Client, robots: Robots, url: str) -> str | None:
     return r.text
 
 
+BRIGHTSPYRE_RSS = "http://feeds.feedburner.com/brightspyre/job"
+
+
+def parse_brightspyre_rss(xml_text: str) -> list[dict]:
+    """BrightSpyre RSS items -> link dicts. Titles look like 'Role (Company) - City'."""
+    import xml.etree.ElementTree as ET
+    out = []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return out
+    for it in root.iter("item"):
+        title = clean(it.findtext("title") or "")
+        link = (it.findtext("link") or "").strip()
+        if not link or not is_seo(title):
+            continue
+        m = re.match(r"^(.*?)\s*\((.*?)\)\s*-\s*(.*)$", title)
+        role, company, city = (m.group(1).strip(), m.group(2).strip(), m.group(3).strip()) if m else (title, "", "")
+        out.append({"url": link, "title": role[:150], "card": title, "company": company, "city": city})
+    return out
+
+
 class BoardsScraper(Scraper):
     """One instance per platform card: 'indeed' or 'rozee' (Rozee + Mustakbil + BrightSpyre).
     Uses a clean, logged-out browser (JS-heavy sites), falling back to plain HTTP."""
@@ -183,26 +208,85 @@ class BoardsScraper(Scraper):
         self.partial = jobs
         boards = [b for b in load_boards().values() if b.get("platform") == self.platform]
         for b in boards:
-            links: list[dict] = []
-            for url in b.get("urls", []):
-                if not self.robots.allowed(url):
-                    log(f"{b['label']}: robots.txt disallows {url}, skipped")
-                    continue
-                if session.budget.left <= 0:
-                    break
-                self.robots.wait(url)
-                session.goto(url)
-                session.scroll(2)
-                found = harvest_links(session.html(), url, b.get("job_link"))
-                links += found
-            log(f"{b['label']}: {len(links)} SEO listings")
-            for h in links[: max(0, session.budget.left)]:
-                if not self.robots.allowed(h["url"]):
-                    continue
-                self.robots.wait(h["url"])
-                session.goto(h["url"])
-                jobs.append(parse_detail(session.html(), h["url"], self.platform, h, b["label"]))
+            # Each board pauses on its own: one site's CAPTCHA must not stop the others.
+            board_key = self.platform + "-" + re.sub(r"[^a-z0-9]+", "-", b["label"].lower()).strip("-")
+            ok, why = db.platform_available(board_key)
+            if not ok:
+                log(f"{b['label']}: skipped ({why})")
+                continue
+            session.platform = board_key
+            try:
+                links: list[dict] = []
+                for url in b.get("urls", []):
+                    if not self.robots.allowed(url):
+                        log(f"{b['label']}: robots.txt disallows {url}, skipped")
+                        continue
+                    if session.budget.left <= 0:
+                        break
+                    self.robots.wait(url)
+                    session.goto(url)
+                    session.scroll(2)
+                    found = harvest_links(session.html(), url, b.get("job_link"))
+                    links += found
+                # Do not spend page views re-opening jobs we have already seen:
+                # the budget is for new listings only.
+                fresh, already = [], 0
+                for h in links:
+                    probe = RawJob(source=self.platform, url=h["url"], title=h.get("title", ""))
+                    if seen(fingerprints(probe)):
+                        already += 1
+                    else:
+                        fresh.append(h)
+                log(f"{b['label']}: {len(links)} SEO listings, {already} already seen, {len(fresh)} new to read")
+                for h in fresh[: max(0, session.budget.left)]:
+                    if not self.robots.allowed(h["url"]):
+                        continue
+                    self.robots.wait(h["url"])
+                    session.goto(h["url"])
+                    jobs.append(parse_detail(session.html(), h["url"], self.platform, h, b["label"]))
+            except Blocked:
+                log(f"{b['label']}: blocked, this board pauses on its own; the other boards continue")
+                continue
+            except BudgetExhausted:
+                raise
+            except Exception as e:
+                # A timeout or a crashed tab on one board must not lose the other boards' jobs.
+                log(f"{b['label']}: failed ({type(e).__name__}: {str(e)[:120]}); the other boards continue")
+                continue
+            finally:
+                session.platform = self.platform
+        if self.platform == "rozee":
+            jobs += self._brightspyre_rss(log)
         return jobs
+
+    def _brightspyre_rss(self, log) -> list[RawJob]:
+        """BrightSpyre's official RSS feed (no browser needed). SEO titles only;
+        the detail page is read once for the full text, like a board listing."""
+        out: list[RawJob] = []
+        try:
+            with httpx.Client(headers={"User-Agent": UA}, timeout=25, follow_redirects=True) as client:
+                r = client.get(BRIGHTSPYRE_RSS)
+                if r.status_code >= 400:
+                    log(f"BrightSpyre RSS: not reachable (HTTP {r.status_code})")
+                    return out
+                found = parse_brightspyre_rss(r.text)
+                fresh = []
+                for h in found:
+                    probe = RawJob(source=self.platform, url=h["url"], title=h.get("title", ""))
+                    if not seen(fingerprints(probe)):
+                        fresh.append(h)
+                log(f"BrightSpyre RSS: {len(found)} SEO jobs, {len(fresh)} new to read")
+                for h in fresh:
+                    html = fetch_text(client, self.robots, h["url"])
+                    if html:
+                        out.append(parse_detail(html, h["url"], self.platform, h, "BrightSpyre RSS"))
+                    else:
+                        out.append(RawJob(source=self.platform, url=h["url"], title=h["title"],
+                                          company=h.get("company", ""), location=h.get("city", ""),
+                                          text=h.get("card", ""), extra={"where": "BrightSpyre RSS"}))
+        except Exception as e:
+            log(f"BrightSpyre RSS failed: {type(e).__name__}")
+        return out
 
 
 def read_companies(path=None) -> list[dict]:
