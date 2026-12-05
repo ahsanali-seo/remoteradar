@@ -34,3 +34,17 @@ Run tests: `pip install -r requirements.txt && pytest`
 - Jobs whose AI check failed on a Gemini limit or a busy server are checked again on the next run (up to 15).
 - A cover letter that is not written always says why in Latest activity (profile not ready, daily limit, off).
 - Each run ends with "AI calls today: check N, search N, write N".
+
+## v6.2 (5 Dec 2026)
+
+- **Boards budget fix:** listings already seen are skipped before their detail page is opened, so the
+  page-view budget (now 80 for the PK boards) is spent on new jobs only. This was the main reason
+  fresh daily jobs were missed.
+- **Per-board block isolation:** Rozee, Mustakbil and BrightSpyre now pause separately; one site's
+  CAPTCHA no longer stops the other two for 24 hours.
+- **BrightSpyre RSS:** the official feed is read every run (no browser needed) alongside the boards.
+- **Himalayas pagination:** the cursor is followed past the API's 20-job cap.
+- **Schedule:** crons moved off the hour (10:17 / 21:17 PKT) plus a light 16:47 PKT check, because
+  GitHub delays and sometimes drops on-the-hour schedules.
+- **AI quota:** website/phone searches now run only for jobs scoring 60+; AI-error rechecks 15 → 25.
+- `profile/profile.md.example` and `profile/template.md.example` added; date-brittle test fixed.
