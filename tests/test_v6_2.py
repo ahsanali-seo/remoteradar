@@ -75,6 +75,12 @@ def test_one_board_crash_does_not_lose_other_boards(monkeypatch):
         def scroll(self, n):
             pass
 
+        def wait_for(self, selector, timeout_ms=8000):
+            pass
+
+        def title(self):
+            return "Jobs"
+
         def html(self):
             return html
 
@@ -118,3 +124,43 @@ def test_scrape_one_keeps_partial_jobs_on_crash(monkeypatch):
     monkeypatch.setattr(browser_mod, "Session", FakeSession)
     out = scrape_one(CrashScraper())
     assert len(out) == 1 and out[0].title == "SEO Executive"
+
+
+def test_board_direct_fetch_fallback(monkeypatch):
+    """Browser page has no listings -> plain fetch harvests them instead."""
+    from radar import db
+    from radar.scrapers import boards as boards_mod
+    from radar.scrapers.boards import BoardsScraper
+    db.init()
+    listing = ('<html><body><div class="job"><a href="https://www.mustakbil.com/jobs/job/123">SEO Executive</a>'
+               '<p>SEO Executive Lahore Remote</p></div></body></html>')
+
+    class EmptySession:
+        def __init__(self):
+            self.budget = SimpleNamespace(left=50)
+            self.platform = "rozee"
+
+        def goto(self, url):
+            pass
+
+        def scroll(self, n):
+            pass
+
+        def wait_for(self, selector, timeout_ms=8000):
+            pass
+
+        def title(self):
+            return "Just a moment..."
+
+        def html(self):
+            return "<html><body>Please wait</body></html>"
+
+    sc = BoardsScraper("rozee")
+    monkeypatch.setattr(sc.robots, "allowed", lambda url: True)
+    monkeypatch.setattr(sc.robots, "wait", lambda url: None)
+    monkeypatch.setattr(sc, "_brightspyre_rss", lambda log: [])
+    monkeypatch.setattr(boards_mod, "fetch_text", lambda client, robots, url: listing)
+    logs = []
+    jobs = sc.run(EmptySession(), logs.append)
+    assert jobs and jobs[0].source == "rozee"
+    assert any("Direct fetch:" in m for m in logs)
