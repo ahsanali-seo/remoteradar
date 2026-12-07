@@ -204,3 +204,79 @@ def test_detail_page_direct_fetch_fallback(monkeypatch):
     monkeypatch.setattr(boards_mod, "fetch_text", lambda client, robots, url: detail)
     jobs = sc.run(CrashDetailSession(), lambda m: None)
     assert jobs and jobs[0].title == "SEO Executive"
+
+
+# ---------- v6.5 freshness: real posting dates, old jobs stay out ----------
+
+def test_parse_dt_human_formats():
+    from radar.scrapers.base import parse_dt
+    assert parse_dt("Nov 13, 2026").date().isoformat() == "2026-11-13"
+    assert parse_dt("16 Nov 2026").date().isoformat() == "2026-11-16"
+    assert parse_dt("December 5, 2026").date().isoformat() == "2026-12-05"
+
+
+def test_parse_detail_rozee_posting_date():
+    from radar.scrapers.boards import parse_detail
+    html = ('<html><body><h1>Senior SEO Manager</h1><main>SEO role Lahore Remote. '
+            'Posting Date: Nov 13, 2026 Apply Before: Dec 14, 2026</main></body></html>')
+    j = parse_detail(html, "https://www.rozee.pk/job/1", "rozee", {"title": "x", "card": ""}, "Rozee")
+    assert j.posted_at is not None and j.posted_at.date().isoformat() == "2026-11-13"
+
+
+def test_parse_detail_expired_deadline_is_stale():
+    from radar.filters import is_fresh
+    from radar.scrapers.boards import parse_detail
+    html = ('<html><body><h1>SEO Executive</h1><main>SEO role Lahore Remote. '
+            'Apply by 1 Nov 2026</main></body></html>')
+    j = parse_detail(html, "https://www.mustakbil.com/jobs/job/9", "rozee", {"title": "x", "card": ""}, "Mustakbil")
+    assert j.posted_at is not None and not is_fresh(j.posted_at, 7)
+
+
+def test_board_job_without_date_is_not_fresh():
+    from radar.filters import free_filter
+    from radar.models import RawJob
+    board = RawJob(source="rozee", url="https://x/1", title="SEO Executive",
+                   location="Lahore", text="SEO Executive Lahore Remote full-time")
+    ok, _ = free_filter(board, 7)
+    assert not ok
+    social = RawJob(source="facebook", url="https://x/2", title="SEO Executive",
+                    location="Lahore", text="SEO Executive Lahore Remote full-time")
+    ok2, _ = free_filter(social, 7)
+    assert ok2
+
+
+def test_old_listing_card_skipped_without_detail_fetch(monkeypatch):
+    from radar import db
+    from radar.scrapers.boards import BoardsScraper
+    db.init()
+    listing = ('<html><body><div class="job"><a href="https://www.mustakbil.com/jobs/job/55">SEO Team Lead</a>'
+               '<p>SEO Team Lead Lahore Remote Posted 19 days ago</p></div></body></html>')
+
+    class ListingSession:
+        def __init__(self):
+            self.budget = SimpleNamespace(left=50)
+            self.platform = "rozee"
+
+        def goto(self, url):
+            assert "/jobs/job/" not in url, "old listing detail must not be fetched"
+
+        def scroll(self, n):
+            pass
+
+        def wait_for(self, selector, timeout_ms=8000):
+            pass
+
+        def title(self):
+            return "Jobs"
+
+        def html(self):
+            return listing
+
+    sc = BoardsScraper("rozee")
+    monkeypatch.setattr(sc.robots, "allowed", lambda url: True)
+    monkeypatch.setattr(sc.robots, "wait", lambda url: None)
+    monkeypatch.setattr(sc, "_brightspyre_rss", lambda log: [])
+    logs = []
+    jobs = sc.run(ListingSession(), logs.append)
+    assert jobs == []
+    assert any("1 old skipped" in m for m in logs)
