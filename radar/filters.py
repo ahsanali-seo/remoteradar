@@ -38,11 +38,14 @@ def is_remote(text: str, hint: bool = False) -> bool:
     return hint or bool(REMOTE_RE.search(text or ""))
 
 
-def is_fresh(posted_at: datetime | None, max_age_days: int, now: datetime | None = None) -> bool:
+def is_fresh(posted_at: datetime | None, max_age_days: int, now: datetime | None = None,
+             unknown_ok: bool = True) -> bool:
     if posted_at is None:
         # Unknown date: social feeds are read newest-first and only the first screens,
-        # so we keep it and let dedupe stop it from ever repeating.
-        return True
+        # so we keep it and let dedupe stop it from ever repeating. Job boards are
+        # different: their pages carry real posting dates, so an unknown date there
+        # usually means an old listing whose date we could not read.
+        return unknown_ok
     now = now or datetime.now(timezone.utc)
     if posted_at.tzinfo is None:
         posted_at = posted_at.replace(tzinfo=timezone.utc)
@@ -60,7 +63,8 @@ def free_filter(job: RawJob, max_age_days: int = 7) -> tuple[bool, str]:
         return False, "not Lahore, Islamabad, Karachi or Rawalpindi"
     if not is_remote(blob, job.remote_hint):
         return False, "not remote"
-    if not is_fresh(job.posted_at, max_age_days):
+    if not is_fresh(job.posted_at, max_age_days,
+                    unknown_ok=job.source not in ("rozee", "indeed")):
         return False, f"older than {max_age_days} days"
     return True, "ok"
 
