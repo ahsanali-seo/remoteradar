@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
 
@@ -88,6 +89,15 @@ class Robots:
         self.last[host] = time.time()
 
 
+def _card_age_days(card: str) -> int | None:
+    """Age in days from a listing card's 'Posted 19 days ago' style text, if present."""
+    m = re.search(r"(\d+)\s*(days?|weeks?|months?)\s+ago", card or "", re.I)
+    if not m:
+        return None
+    n, unit = int(m.group(1)), m.group(2).lower()
+    return n * (7 if unit.startswith("week") else 30 if unit.startswith("month") else 1)
+
+
 def harvest_links(html: str, base: str, job_link: str | None = None, need_seo: bool = True) -> list[dict]:
     """Find job links on any listing page: anchors whose text (or card) mentions SEO."""
     s = soup(html)
@@ -135,10 +145,26 @@ def parse_detail(html: str, url: str, source: str, hint: dict, where: str) -> Ra
     t = s.select_one("time[datetime]")
     if t:
         posted = parse_dt(t.get("datetime"))
+    blob = desc + " " + hint.get("card", "")
     if posted is None:
-        m2 = re.search(r"(posted|active)\s*:?\s*([^\n]{1,30})", desc, re.I)
+        m2 = re.search(r"(?:posting date|date posted|posted(?: on)?)\s*:?\s*"
+                       r"([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}"
+                       r"|\d{4}-\d{2}-\d{2})", blob, re.I)
         if m2:
-            posted = parse_relative(m2.group(2))
+            posted = parse_dt(m2.group(1))
+    if posted is None:
+        m3 = re.search(r"(\d+)\s*(days?|weeks?|months?)\s+ago", blob[:3000], re.I)
+        if m3:
+            n, unit = int(m3.group(1)), m3.group(2).lower()
+            days = n * (7 if unit.startswith("week") else 30 if unit.startswith("month") else 1)
+            posted = datetime.now(timezone.utc) - timedelta(days=days)
+    md = re.search(r"(?:apply (?:by|before)|deadline)\s*:?\s*"
+                   r"([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})",
+                   blob, re.I)
+    if md:
+        dl = parse_dt(md.group(1))
+        if dl and dl < datetime.now(timezone.utc):
+            posted = dl - timedelta(days=30)  # expired deadline: force stale
     loc = city_of(hint.get("card", "") + " " + desc) or ""
     return RawJob(source=source, url=url, title=title.split("\n")[0][:150], company=company[:120],
                   location=loc, text=(hint.get("card", "") + "\n" + desc).strip(), posted_at=posted,
@@ -248,14 +274,19 @@ class BoardsScraper(Scraper):
                     links += found
                 # Do not spend page views re-opening jobs we have already seen:
                 # the budget is for new listings only.
-                fresh, already = [], 0
+                links = list({h["url"]: h for h in links}.values())  # city searches overlap
+                fresh, already, old = [], 0, 0
                 for h in links:
                     probe = RawJob(source=self.platform, url=h["url"], title=h.get("title", ""))
                     if seen(fingerprints(probe)):
                         already += 1
+                    elif _card_age_days(h.get("card", "")) is not None and \
+                            _card_age_days(h.get("card", "")) > settings.max_age_days:
+                        old += 1  # listing card already says it is old; save the page view
                     else:
                         fresh.append(h)
-                log(f"{b['label']}: {len(links)} SEO listings, {already} already seen, {len(fresh)} new to read")
+                log(f"{b['label']}: {len(links)} SEO listings, {already} already seen, "
+                    f"{len(fresh)} new to read, {old} old skipped")
                 for h in fresh[: max(0, session.budget.left)]:
                     if not self.robots.allowed(h["url"]):
                         continue

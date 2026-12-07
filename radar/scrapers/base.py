@@ -42,16 +42,30 @@ def abs_url(base: str, href: str | None) -> str:
     return urljoin(base, href) if href else ""
 
 
+_DATE_FMTS = ("%Y-%m-%d", "%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%B %d %Y",
+              "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d/%m/%Y", "%m/%d/%Y", "%Y/%m/%d")
+_DATE_SUB_RE = re.compile(r"([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}"
+                          r"|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})")
+
+
 def parse_dt(value: str | None) -> datetime | None:
     if not value:
         return None
     v = value.strip().replace("Z", "+00:00")
-    for fmt in (None, "%Y-%m-%d"):
-        try:
-            dt = datetime.fromisoformat(v) if fmt is None else datetime.strptime(v[:10], fmt)
-            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-        except ValueError:
-            continue
+    try:
+        dt = datetime.fromisoformat(v)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        pass
+    m = _DATE_SUB_RE.search(v)
+    candidates = [v, m.group(1)] if m else [v]
+    for cand in candidates:
+        cand = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", cand).strip()
+        for fmt in _DATE_FMTS:
+            try:
+                return datetime.strptime(cand, fmt).replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
     return None
 
 
