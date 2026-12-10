@@ -141,7 +141,7 @@ class GoogleJobsScraper(Scraper):
             sources = list(getattr(self.ai, "last_sources", []) or [])
             found = parse_answer(out, sources, days * 2 if region == "international" else days)
             for j in found:
-                page = self._page_text(j["url"])
+                page = self._page_text(j["url"], log)
                 text = page if len(page) > 400 and is_seo(page) else j["summary"]
                 loc = j["location"] or ("Pakistan" if region == "local" else "Remote")
                 reg = "local" if region == "local" and city_of(loc + " " + text[:3000]) else "international"
