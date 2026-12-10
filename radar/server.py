@@ -157,7 +157,12 @@ def jobs(all: bool = False, region: str | None = None):
     rows = db.list_jobs(include_filtered=all)
     if region:
         rows = [r for r in rows if (r.get("region") or "local") == region]
+    from datetime import timedelta
     for r in rows:
+        age_days = settings.max_age_days * (2 if r.get("region") == "international" else 1)
+        cutoff = db.iso(db.now() - timedelta(days=age_days))
+        r["is_stale"] = (bool(r.get("posted_at") and r["posted_at"] < cutoff) or
+                         (not r.get("posted_at") and r.get("source") in ("careers", "rozee", "indeed")))
         r.pop("text", None)
     return rows
 

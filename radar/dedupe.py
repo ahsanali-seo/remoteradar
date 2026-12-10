@@ -47,12 +47,21 @@ def _h(s: str) -> str:
     return hashlib.sha256(s.encode()).hexdigest()[:24]
 
 
+def _norm_role(title: str) -> str:
+    """Normalize harmless title variations so the same role dedupes across boards."""
+    value = (title or "").lower()
+    value = re.sub(r"\b(remote|hybrid|work from home|full[ -]?time|part[ -]?time|contract|"
+                   r"job opening|vacancy|hiring)\b", " ", value)
+    value = re.sub(r"\b(lahore|islamabad|karachi|rawalpindi)\b", " ", value)
+    return _norm_text(value)
+
+
 def fingerprints(job: RawJob) -> list[str]:
     fps = []
     u = normalize_url(job.url)
     if u:
         fps.append("url:" + _h(u))
-    company, title = _norm_text(job.company), _norm_text(job.title)
+    company, title = _norm_text(job.company), _norm_role(job.title)
     if company and title:
         fps.append("ct:" + _h(f"{company}|{title}"))
     if job.is_social or job.manual or not (company and title):

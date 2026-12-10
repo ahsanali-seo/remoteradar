@@ -1,2 +1,6 @@
 company,city,careers_url,website
-# Example Agency,Lahore,https://example-agency.pk/careers,https://example-agency.pk
+# Add or remove companies here. Only public career pages are scanned.
+# URLs below are official company career pages; listings are filtered for SEO roles.
+Devsinc,Lahore,https://devsinc.com/career/,https://devsinc.com
+Tkxel,Lahore,https://careers.tkxel.com/jobs/,https://tkxel.com
+NETSOL Technologies,Lahore,https://careers.netsoltech.com/openings/,https://netsoltech.com
