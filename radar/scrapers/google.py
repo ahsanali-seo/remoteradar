@@ -97,6 +97,7 @@ class GoogleJobsScraper(Scraper):
         self.client = client
         self.every = every_hours if every_hours is not None else float(os.environ.get("GOOGLE_SEARCH_EVERY_HOURS", "10"))
         self.stamp = settings.data_dir / LAST_RUN
+        self.last_page_error = ""
 
     def _due(self) -> bool:
         try:
@@ -141,7 +142,9 @@ class GoogleJobsScraper(Scraper):
             sources = list(getattr(self.ai, "last_sources", []) or [])
             found = parse_answer(out, sources, days * 2 if region == "international" else days)
             for j in found:
-                page = self._page_text(j["url"], log)
+                page = self._page_text(j["url"])
+                if self.last_page_error:
+                    log(f"SOURCE ERROR Google result page: {self.last_page_error}")
                 text = page if len(page) > 400 and is_seo(page) else j["summary"]
                 loc = j["location"] or ("Pakistan" if region == "local" else "Remote")
                 reg = "local" if region == "local" and city_of(loc + " " + text[:3000]) else "international"
