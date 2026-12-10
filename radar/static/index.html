@@ -415,7 +415,7 @@ function renderJobs(){
     <td>${fmtDay(j.created_at)}</td>
     <td>${srcTag(j.source)}</td>
     <td>${esc(j.company||j.author||"—")}</td>
-    <td class="role">${esc(j.title||"SEO role")}${j.budget_flag?'<span class="tag low">Low budget</span>':""}${j.phone?' <span title="WhatsApp number available">💬</span>':""}${j.notes&&j.notes.startsWith("Reposted")?' <span class="tag" style="background:rgba(167,139,250,.15);color:var(--violet)">Reposted</span>':""}${j.stage_reason&&j.stage!=="drafted"?`<small>${esc(j.stage_reason)}</small>`:""}</td>
+    <td class="role">${esc(j.title||"SEO role")}${j.is_stale?'<span class="tag" style="background:rgba(148,163,184,.16);color:var(--slate-2)">Stale</span>':""}${j.budget_flag?'<span class="tag low">Low budget</span>':""}${j.phone?' <span title="WhatsApp number available">💬</span>':""}${j.notes&&j.notes.startsWith("Reposted")?' <span class="tag" style="background:rgba(167,139,250,.15);color:var(--violet)">Reposted</span>':""}${j.stage_reason&&j.stage!=="drafted"?`<small>${esc(j.stage_reason)}</small>`:""}</td>
     <td>${REGION==="international"?eligChip(j.eligibility):esc(j.city||"")}</td>
     <td>${j.contact_email?`<span class="${["website","search"].includes(j.email_source)?"email-found":""}" title="${["website","search"].includes(j.email_source)?"Found on their website":"Written in the job post"}">${esc(j.contact_email)}</span>`:'<span style="color:var(--slate-2)">Apply on site</span>'}</td>
     <td>${safeUrl(j.url)?`<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">Open</a>`:""}</td>
