@@ -323,7 +323,7 @@ class BoardsScraper(Scraper):
                     except Exception:
                         detail_html = None
                     if not detail_html:
-                        detail_html = self._fetch_detail(h["url"])
+                        detail_html = self._fetch_detail(h["url"], log)
                     if not detail_html:
                         log(f"{b['label']}: detail page unreachable, skipping one listing")
                         continue
@@ -343,12 +343,14 @@ class BoardsScraper(Scraper):
             jobs += self._brightspyre_rss(log)
         return jobs
 
-    def _fetch_detail(self, url: str) -> str | None:
+    def _fetch_detail(self, url: str, log=None) -> str | None:
         """Plain-fetch a detail page when the browser tab cannot render it."""
         try:
             with httpx.Client(headers={"User-Agent": UA}, timeout=25, follow_redirects=True) as client:
                 return fetch_text(client, self.robots, url)
-        except Exception:
+        except Exception as e:
+            if log:
+                log(f"SOURCE ERROR {self.name} detail fetch: {type(e).__name__}: {str(e)[:160]}")
             return None
 
     def _fetch_fallback(self, url: str, job_link, log) -> list[dict]:
@@ -363,7 +365,7 @@ class BoardsScraper(Scraper):
             log(f"Direct fetch: {len(found)} SEO listings (html={len(html)} chars)")
             return found
         except Exception as e:
-            log(f"Direct fetch failed: {type(e).__name__}")
+            log(f"SOURCE ERROR direct board fetch: {type(e).__name__}: {str(e)[:160]}")
             return []
 
     def _brightspyre_rss(self, log) -> list[RawJob]:
@@ -372,11 +374,11 @@ class BoardsScraper(Scraper):
         out: list[RawJob] = []
         try:
             with httpx.Client(headers={"User-Agent": UA}, timeout=25, follow_redirects=True) as client:
-                r = client.get(BRIGHTSPYRE_RSS)
-                if r.status_code >= 400:
-                    log(f"BrightSpyre RSS: not reachable (HTTP {r.status_code})")
+                xml_text = fetch_text(client, self.robots, BRIGHTSPYRE_RSS)
+                if not xml_text:
+                    log("BrightSpyre RSS: unavailable or disallowed by robots.txt")
                     return out
-                found = parse_brightspyre_rss(r.text)
+                found = parse_brightspyre_rss(xml_text)
                 fresh = []
                 for h in found:
                     probe = RawJob(source=self.platform, url=h["url"], title=h.get("title", ""))
