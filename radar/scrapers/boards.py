@@ -335,7 +335,7 @@ class BoardsScraper(Scraper):
                 raise
             except Exception as e:
                 # A timeout or a crashed tab on one board must not lose the other boards' jobs.
-                log(f"{b['label']}: failed ({type(e).__name__}: {str(e)[:120]}); the other boards continue")
+                log(f"SOURCE ERROR {b['label']}: {type(e).__name__}: {str(e)[:120]}; the other boards continue")
                 continue
             finally:
                 session.platform = self.platform
@@ -392,7 +392,7 @@ class BoardsScraper(Scraper):
                                           company=h.get("company", ""), location=h.get("city", ""),
                                           text=h.get("card", ""), extra={"where": "BrightSpyre RSS"}))
         except Exception as e:
-            log(f"BrightSpyre RSS failed: {type(e).__name__}")
+            log(f"SOURCE ERROR BrightSpyre RSS: {type(e).__name__}: {str(e)[:160]}")
         return out
 
 
