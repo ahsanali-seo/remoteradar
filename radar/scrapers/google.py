@@ -135,7 +135,7 @@ class GoogleJobsScraper(Scraper):
                 out = self.ai._call("search", self.ai.check_model, "You find real, current job postings.",
                                     ask.format(days=days) + ANSWER, 4000)
             except Exception as e:
-                log(f"Google search ({region}) failed: {str(e)[:400]}")
+                log(f"SOURCE ERROR Google search ({region}): {type(e).__name__}: {str(e)[:160]}")
                 continue
             worked += 1
             sources = list(getattr(self.ai, "last_sources", []) or [])
