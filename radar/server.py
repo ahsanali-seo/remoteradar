@@ -160,7 +160,8 @@ def jobs(all: bool = False, region: str | None = None):
     from datetime import timedelta
     cutoff = db.iso(db.now() - timedelta(days=settings.max_age_days))
     for r in rows:
-        r["is_stale"] = bool(r.get("posted_at") and r["posted_at"] < cutoff)
+        r["is_stale"] = (bool(r.get("posted_at") and r["posted_at"] < cutoff) or
+                         (not r.get("posted_at") and r.get("source") in ("careers", "rozee", "indeed")))
         r.pop("text", None)
     return rows
 
