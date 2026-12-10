@@ -80,7 +80,7 @@ def test_careers_page():
                                  "careers_url": "https://brandverse.pk/careers", "website": "brandverse.pk"})
     assert len(jobs) == 1
     assert jobs[0].url == "https://brandverse.pk/careers/technical-seo-lead"
-    assert free_filter(jobs[0])[0]
+    assert not free_filter(jobs[0])[0]  # career listings without dates are not safe to apply to
 
 
 def test_gmail_alert():
