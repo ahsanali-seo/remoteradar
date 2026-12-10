@@ -521,7 +521,7 @@ def run(only: list[str] | None = None) -> RunStats:
         return st
 
 
-AI_HICCUP = re.compile(r"Gemini (429|500|503)|timed out|AI reply was cut off", re.I)
+AI_HICCUP = re.compile(r"(?:Gemini|AI provider source error HTTP) (429|500|502|503|504)|timed out|AI reply was cut off", re.I)
 
 
 def retry_ai_errors(pipe: Pipeline, days: int = 3, limit: int = 25) -> int:
