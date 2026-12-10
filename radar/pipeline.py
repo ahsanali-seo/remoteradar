@@ -130,8 +130,13 @@ class Pipeline:
         try:
             return self._ai_stages(job, job_id)
         except Exception as e:  # one bad job never stops the run
-            db.update_job(job_id, stage="error", stage_reason=f"{type(e).__name__}: {e}"[:300])
-            db.log(job.source, f"Error on a job: {type(e).__name__}: {e}", "warn")
+            # Provider/API failures belong in source activity, never in the scraped job text.
+            detail = str(e)
+            match = re.search(r"\b(429|500|502|503|504)\b", detail)
+            source_error = (f"AI provider source error HTTP {match.group(1)}" if match else
+                            f"AI provider source error: {type(e).__name__}")
+            db.update_job(job_id, stage="error", stage_reason=source_error)
+            db.log(job.source, source_error, "warn")
             return "error"
 
     def _ai_stages(self, job: RawJob, job_id: int) -> str:
@@ -535,8 +540,13 @@ def retry_ai_errors(pipe: Pipeline, days: int = 3, limit: int = 25) -> int:
         try:
             stage = pipe._ai_stages(raw, j["id"])
         except Exception as e:
-            db.update_job(j["id"], stage="error", stage_reason=f"{type(e).__name__}: {e}"[:300])
-            if "429" in str(e):
+            detail = str(e)
+            code = re.search(r"\b(429|500|502|503|504)\b", detail)
+            reason = f"AI provider source error HTTP {code.group(1)}" if code else \
+                     f"AI provider source error: {type(e).__name__}"
+            db.update_job(j["id"], stage="error", stage_reason=reason)
+            db.log(j["source"], reason, "warn")
+            if "429" in detail:
                 break                                  # still limited: the rest wait for the next run
             continue
         done += 1
