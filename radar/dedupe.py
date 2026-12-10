@@ -50,9 +50,9 @@ def _h(s: str) -> str:
 def _norm_role(title: str) -> str:
     """Normalize harmless title variations so the same role dedupes across boards."""
     value = (title or "").lower()
-    value = re.sub(r"\\b(remote|hybrid|work from home|full[ -]?time|part[ -]?time|contract|"
-                   r"job opening|vacancy|hiring)\\b", " ", value)
-    value = re.sub(r"\\b(lahore|islamabad|karachi|rawalpindi)\\b", " ", value)
+    value = re.sub(r"\b(remote|hybrid|work from home|full[ -]?time|part[ -]?time|contract|"
+                   r"job opening|vacancy|hiring)\b", " ", value)
+    value = re.sub(r"\b(lahore|islamabad|karachi|rawalpindi)\b", " ", value)
     return _norm_text(value)
 
 
