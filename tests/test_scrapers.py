@@ -101,11 +101,11 @@ def test_read_companies_ignores_placeholder_and_loads_real_targets(tmp_home):
     from radar.scrapers.boards import read_companies
     source = tmp_home / "sources" / "companies.csv"
     source.write_text(
-        "\\ufeffcompany,city,careers_url,website\\n"
-        "# comment,,,,\\n"
-        "Example Agency,Lahore,https://example.com/careers,https://example.com\\n"
-        "Devsinc,Lahore,https://devsinc.com/career/,https://devsinc.com\\n"
-        "Missing URL,Lahore,,https://missing.example\\n",
+        "\ufeffcompany,city,careers_url,website\n"
+        "# comment,,,,\n"
+        "Example Agency,Lahore,https://example.com/careers,https://example.com\n"
+        "Devsinc,Lahore,https://devsinc.com/career/,https://devsinc.com\n"
+        "Missing URL,Lahore,,https://missing.example\n",
         encoding="utf-8")
     rows = read_companies(source)
     assert rows == [{"company": "Devsinc", "city": "Lahore",
@@ -116,8 +116,8 @@ def test_career_fetch_failure_is_logged_as_source_error_not_job_text(monkeypatch
     from radar.scrapers import boards as boards_mod
     from radar.scrapers.boards import CareersScraper
     (tmp_home / "sources" / "companies.csv").write_text(
-        "company,city,careers_url,website\\n"
-        "Broken Co,Lahore,https://broken.example/careers,https://broken.example\\n")
+        "company,city,careers_url,website\n"
+        "Broken Co,Lahore,https://broken.example/careers,https://broken.example\n")
     monkeypatch.setattr(boards_mod, "fetch_text",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("HTTP 503 Service Unavailable")))
     logs = []
