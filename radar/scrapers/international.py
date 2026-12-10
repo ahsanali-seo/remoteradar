@@ -388,11 +388,33 @@ class InternationalScraper(Scraper):
         self.cache_path = cache_path or settings.data_dir / "ats_cache.json"
 
     def _get(self, url: str):
-        time.sleep(self.pause)
-        r = self.client.get(url)
-        if r.status_code >= 400:
-            return None
-        return r
+        """Bounded retry for transient API failures; never pass error payloads to job parsers."""
+        import httpx
+        last = None
+        for attempt in range(3):
+            time.sleep(self.pause)
+            try:
+                response = self.client.get(url)
+                status = response.status_code
+                if status == 429 or status in (500, 502, 503, 504):
+                    last = RuntimeError(f"HTTP {status} from source API")
+                    if attempt < 2:
+                        retry_after = getattr(response, "headers", {}).get("Retry-After", "")
+                        try:
+                            delay = min(12.0, max(1.0, float(retry_after)))
+                        except (TypeError, ValueError):
+                            delay = 1.5 * (attempt + 1)
+                        time.sleep(delay)
+                        continue
+                if status >= 400:
+                    raise RuntimeError(f"HTTP {status} from source API")
+                return response
+            except httpx.TransportError as exc:
+                last = exc
+                if attempt >= 2:
+                    raise RuntimeError(f"source API connection failed: {type(exc).__name__}") from exc
+                time.sleep(1.5 * (attempt + 1))
+        raise last or RuntimeError("source API request failed")
 
     def _hn(self, log) -> list[RawJob]:
         """SEO roles in this month's and last month's 'Ask HN: Who is hiring?' threads."""
@@ -419,7 +441,7 @@ class InternationalScraper(Scraper):
             log(f"{FEED_NAMES['hn']}: {len(found)} SEO jobs, {open_} open to Pakistan")
             return found
         except Exception as e:
-            log(f"{FEED_NAMES['hn']} failed: {type(e).__name__}")
+            log(f"SOURCE ERROR {FEED_NAMES['hn']}: {type(e).__name__}: {str(e)[:160]}")
             return []
 
     def _cache(self) -> dict:
@@ -466,7 +488,7 @@ class InternationalScraper(Scraper):
                                 seen_urls.add(j.url)
                                 found.append(j)
                 except Exception as e:
-                    log(f"{FEED_NAMES[key]} failed: {type(e).__name__}")
+                    log(f"SOURCE ERROR {FEED_NAMES[key]}: {type(e).__name__}: {str(e)[:160]}")
             if not reached:
                 log(f"{FEED_NAMES[key]}: not reachable right now")
                 continue
@@ -519,7 +541,7 @@ class InternationalScraper(Scraper):
                 jobs += found
                 log(f"{company} ({ats}): {len(all_jobs)} open roles, {len(found)} SEO")
             except Exception as e:
-                log(f"{company} failed: {type(e).__name__}")
+                log(f"SOURCE ERROR {company} careers API: {type(e).__name__}: {str(e)[:160]}")
         try:
             self.cache_path.write_text(json.dumps(cache, indent=1))
         except Exception:
