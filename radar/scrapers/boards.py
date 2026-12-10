@@ -186,14 +186,39 @@ def clean_description(text: str) -> str:
     return re.sub(r"[ \t]+", " ", "\n".join(out)).strip()
 
 
-def fetch_text(client: httpx.Client, robots: Robots, url: str) -> str | None:
+def fetch_text(client: httpx.Client, robots: Robots, url: str, retries: int = 2) -> str | None:
+    """Fetch a public page with bounded retries; HTTP/transport failures stay errors, not page text."""
     if not robots.allowed(url):
         return None
-    robots.wait(url)
-    r = client.get(url)
-    if r.status_code >= 400:
-        return None
-    return r.text
+    last_error = None
+    for attempt in range(retries + 1):
+        robots.wait(url)
+        try:
+            response = client.get(url)
+            if response.status_code == 429 or response.status_code in (500, 502, 503, 504):
+                if attempt < retries:
+                    retry_after = response.headers.get("Retry-After", "")
+                    try:
+                        delay = min(15.0, max(1.0, float(retry_after)))
+                    except (TypeError, ValueError):
+                        delay = min(8.0, 1.5 * (attempt + 1))
+                    time.sleep(delay)
+                    continue
+            response.raise_for_status()
+            return response.text
+        except httpx.HTTPStatusError as exc:
+            last_error = exc
+            status = exc.response.status_code if exc.response is not None else 0
+            if status not in (429, 500, 502, 503, 504) or attempt >= retries:
+                raise
+        except httpx.TransportError as exc:
+            last_error = exc
+            if attempt >= retries:
+                raise
+        time.sleep(min(8.0, 1.5 * (attempt + 1)))
+    if last_error:
+        raise last_error
+    return None
 
 
 BRIGHTSPYRE_RSS = "http://feeds.feedburner.com/brightspyre/job"
@@ -372,11 +397,23 @@ class BoardsScraper(Scraper):
 
 
 def read_companies(path=None) -> list[dict]:
+    """Load usable career targets; tolerate BOMs, whitespace and comment/placeholder rows."""
     p = path or settings.sources_dir / "companies.csv"
     if not p.exists():
         return []
-    with p.open(newline="") as f:
-        return [r for r in csv.DictReader(l for l in f if not l.startswith("#")) if r.get("careers_url")]
+    with p.open(newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(line for line in f if line.strip() and not line.lstrip().startswith("#"))
+        rows = []
+        for raw in reader:
+            r = {str(k or "").strip().lower(): str(v or "").strip() for k, v in raw.items()}
+            company, careers_url = r.get("company", ""), r.get("careers_url", "")
+            if not company or not careers_url or company.lower().startswith("example "):
+                continue
+            if not careers_url.startswith(("https://", "http://")):
+                continue
+            rows.append({"company": company, "city": r.get("city", ""),
+                         "careers_url": careers_url, "website": r.get("website", "")})
+    return rows
 
 
 def parse_careers(html: str, company: dict) -> list[RawJob]:
@@ -405,6 +442,16 @@ def parse_careers(html: str, company: dict) -> list[RawJob]:
     return jobs
 
 
+def _looks_like_error_page(text: str) -> bool:
+    """Reject short gateway/rate-limit pages accidentally returned with HTTP 200."""
+    value = (text or "").strip().lower()
+    if not value:
+        return True
+    return bool(re.search(r"^(?:\{\s*[\"']?(?:error|errors)[\"']?\s*:|"
+                          r"(?:429\s+too many requests|503\s+service unavailable|"
+                          r"502\s+bad gateway|504\s+gateway timeout))", value))
+
+
 class CareersScraper(Scraper):
     platform = "careers"
     name = "Career pages"
@@ -412,33 +459,42 @@ class CareersScraper(Scraper):
 
     def run(self, session, log) -> list[RawJob]:
         companies = read_companies()
+        jobs: list[RawJob] = []
+        self.partial = jobs
         if not companies:
-            log("No companies in sources/companies.csv")
-            return []
+            log("SOURCE ERROR: no active companies in sources/companies.csv; add company,city,careers_url,website rows")
+            return jobs
         robots = Robots()
-        jobs = []
+        checked = failed = 0
         with httpx.Client(headers={"User-Agent": UA}, timeout=25, follow_redirects=True) as client:
             for c in companies:
+                label = c["company"]
                 try:
                     html = fetch_text(client, robots, c["careers_url"])
                 except Exception as e:
-                    log(f"{c.get('company')}: {type(e).__name__}")
+                    failed += 1
+                    log(f"{label}: source error fetching career page ({type(e).__name__}: {str(e)[:160]})")
                     continue
                 if html is None:
-                    log(f"{c.get('company')}: unavailable or disallowed by robots.txt")
+                    log(f"{label}: skipped (robots.txt disallows the career page)")
                     continue
+                checked += 1
                 found = parse_careers(html, c)
-                jobs += found
-                # For roles found as links, open the detail page once
+                jobs.extend(found)
+                # For roles found as links, open the detail page once. A failed detail fetch
+                # must never replace the listing text with an HTTP/API error response.
                 for j in found:
-                    if j.url != c["careers_url"] and robots.allowed(j.url):
-                        try:
-                            d = fetch_text(client, robots, j.url)
-                            if d:
-                                det = parse_detail(d, j.url, "careers", {"card": j.text}, j.extra["where"])
+                    if j.url == c["careers_url"] or not robots.allowed(j.url):
+                        continue
+                    try:
+                        d = fetch_text(client, robots, j.url)
+                        if d:
+                            det = parse_detail(d, j.url, "careers", {"card": j.text}, j.extra["where"])
+                            if det.text and not _looks_like_error_page(det.text):
                                 j.text = det.text
-                                j.posted_at = det.posted_at
-                        except Exception:
-                            pass
-        log(f"{len(companies)} career pages checked, {len(jobs)} SEO openings")
+                            j.posted_at = det.posted_at or j.posted_at
+                    except Exception as e:
+                        failed += 1
+                        log(f"{label}: source error fetching job detail ({type(e).__name__}: {str(e)[:160]})")
+        log(f"{checked}/{len(companies)} career pages checked, {len(jobs)} SEO openings, {failed} fetch errors")
         return jobs
