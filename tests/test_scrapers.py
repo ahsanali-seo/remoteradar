@@ -95,3 +95,55 @@ def test_block_detection():
     assert detect_block("https://www.instagram.com/accounts/login/?next=/explore/", "")
     assert detect_block("https://x.com", "", has_block_element=True)
     assert detect_block("https://www.linkedin.com/jobs/search/?keywords=SEO", "SEO Specialist jobs") is None
+
+
+def test_read_companies_ignores_placeholder_and_loads_real_targets(tmp_home):
+    from radar.scrapers.boards import read_companies
+    source = tmp_home / "sources" / "companies.csv"
+    source.write_text(
+        "\\ufeffcompany,city,careers_url,website\\n"
+        "# comment,,,,\\n"
+        "Example Agency,Lahore,https://example.com/careers,https://example.com\\n"
+        "Devsinc,Lahore,https://devsinc.com/career/,https://devsinc.com\\n"
+        "Missing URL,Lahore,,https://missing.example\\n",
+        encoding="utf-8")
+    rows = read_companies(source)
+    assert rows == [{"company": "Devsinc", "city": "Lahore",
+                     "careers_url": "https://devsinc.com/career/", "website": "https://devsinc.com"}]
+
+
+def test_career_fetch_failure_is_logged_as_source_error_not_job_text(monkeypatch, tmp_home):
+    from radar.scrapers import boards as boards_mod
+    from radar.scrapers.boards import CareersScraper
+    (tmp_home / "sources" / "companies.csv").write_text(
+        "company,city,careers_url,website\\n"
+        "Broken Co,Lahore,https://broken.example/careers,https://broken.example\\n")
+    monkeypatch.setattr(boards_mod, "fetch_text",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("HTTP 503 Service Unavailable")))
+    logs = []
+    jobs = CareersScraper().run(None, logs.append)
+    assert jobs == []
+    assert any("SOURCE ERROR" in line and "HTTP 503" in line for line in logs)
+    assert not any("Service Unavailable" in (j.text or "") for j in jobs)
+
+
+def test_international_get_retries_429_then_succeeds(monkeypatch):
+    from radar.scrapers.international import InternationalScraper
+    monkeypatch.setattr("radar.scrapers.international.time.sleep", lambda *_: None)
+
+    class Response:
+        headers = {"Retry-After": "0"}
+        def __init__(self, status):
+            self.status_code = status
+
+    class Client:
+        def __init__(self):
+            self.calls = 0
+        def get(self, url):
+            self.calls += 1
+            return Response(429 if self.calls == 1 else 200)
+
+    client = Client()
+    scraper = InternationalScraper(client=client, pause=0)
+    assert scraper._get("https://feed.example/jobs").status_code == 200
+    assert client.calls == 2
