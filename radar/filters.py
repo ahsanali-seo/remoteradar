@@ -64,7 +64,7 @@ def free_filter(job: RawJob, max_age_days: int = 7) -> tuple[bool, str]:
     if not is_remote(blob, job.remote_hint):
         return False, "not remote"
     if not is_fresh(job.posted_at, max_age_days,
-                    unknown_ok=job.source not in ("rozee", "indeed")):
+                    unknown_ok=job.source not in ("rozee", "indeed", "careers")):
         return False, f"older than {max_age_days} days"
     return True, "ok"
 
