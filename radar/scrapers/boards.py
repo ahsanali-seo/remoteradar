@@ -473,7 +473,7 @@ class CareersScraper(Scraper):
                     html = fetch_text(client, robots, c["careers_url"])
                 except Exception as e:
                     failed += 1
-                    log(f"{label}: source error fetching career page ({type(e).__name__}: {str(e)[:160]})")
+                    log(f"SOURCE ERROR {label}: fetching career page ({type(e).__name__}: {str(e)[:160]})")
                     continue
                 if html is None:
                     log(f"{label}: skipped (robots.txt disallows the career page)")
@@ -495,6 +495,6 @@ class CareersScraper(Scraper):
                             j.posted_at = det.posted_at or j.posted_at
                     except Exception as e:
                         failed += 1
-                        log(f"{label}: source error fetching job detail ({type(e).__name__}: {str(e)[:160]})")
+                        log(f"SOURCE ERROR {label}: fetching job detail ({type(e).__name__}: {str(e)[:160]})")
         log(f"{checked}/{len(companies)} career pages checked, {len(jobs)} SEO openings, {failed} fetch errors")
         return jobs
